@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Wenmi Job Capture",
+  "description": "Save jobs to Wenmi from any job website.",
+  "version": "0.6.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArpbQnrksE0SMAGzjiwWW1dU/ZSMda7azR7gM4v0cQ5i2nqE1erIgLnftjctleFN0mPTe+8eB9RL43A09lrhlEkcwMbBG95LU/IQ7tpmyki5cMHEeSLrnEM3/1580rGaTdBvoHmbBKY4jQeEX5+yd6x+rGZHsrdzuan/Tdn/N6h0Nxfqnz+ihQrLx5iMUO/DfgPfGfaACCDA+3JLnHH2kLB5mSfbFoGkQz4xkQl8bUwZjx99yrE7xhmcm/sIflwnmJfXnGJq5n3T1BSuftT7MS5HiM15XAEMmY/ZcFLUZlXT8hRCOcCwiaaJS3TB92ONN0cpUYh0PQAImoTLGQaGCiQIDAQAB",
+  "action": {
+    "default_title": "Save to Wenmi",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "identity"
+  ],
+  "host_permissions": [
+    "https://wenmi.app/*",
+    "https://api.wenmi.app/*",
+    "https://*.linkedin.com/*",
+    "https://*.indeed.com/*",
+    "https://*.glassdoor.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}
