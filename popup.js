@@ -1,5 +1,5 @@
 const APP_URL = 'https://wenmi.app';
-const EXTENSION_VERSION = '0.6.0';
+const EXTENSION_VERSION = '0.6.1';
 const API_URL = 'https://api.wenmi.app';
 const app = document.getElementById('app');
 let token = null;
@@ -15,40 +15,43 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':
 const setView = html => { app.innerHTML = `<div class="brand"><h1><img class="brand-wordmark" src="branding/wenmi-logo-primary.svg" alt="wenmi" width="112" height="29" /><span class="brand-caption">Job Capture</span></h1><span class="version">v${EXTENSION_VERSION}</span></div>${html}`; };
 const errorView = message => setView(`<div class="error">${escapeHtml(message)}</div><button id="retry">Try again</button>`);
 
+async function sessionMessage(type, rejectedToken) {
+  const result = await chrome.runtime.sendMessage({ type, rejectedToken });
+  if (!result) throw new Error('Could not connect to Wenmi. Please reload the extension.');
+  token = result.accessToken || null;
+  if (result.error) throw new Error(result.error);
+  return Boolean(token);
+}
+
 async function api(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(`${API_URL}${path}`, { ...options, credentials: 'omit', headers });
+  const send = () => {
+    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return fetch(`${API_URL}${path}`, { ...options, credentials: 'omit', headers });
+  };
+  if (!token && !await sessionMessage('session')) throw new Error('Your session has expired. Reopen the extension to connect again.');
+  let response = await send();
+  if (response.status === 401 && token) {
+    if (!await sessionMessage('refresh', token)) throw new Error('Your session has expired. Reopen the extension to connect again.');
+    response = await send();
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.message || 'Request failed');
   return data;
 }
 
-async function connect() {
-  const state = crypto.randomUUID();
-  const verifier = [...crypto.getRandomValues(new Uint8Array(32))].map(x => x.toString(16).padStart(2, '0')).join('');
-  const challengeBytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  const challenge = btoa(String.fromCharCode(...new Uint8Array(challengeBytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const redirectUri = chrome.identity.getRedirectURL('lattice');
-  const url = `${APP_URL}/extension/connect?redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}&code_challenge=${encodeURIComponent(challenge)}`;
-  const callback = await chrome.identity.launchWebAuthFlow({ url, interactive: true });
-  const callbackUrl = new URL(callback);
-  if (callbackUrl.searchParams.get('state') !== state) throw new Error('Invalid authorization state');
-  const result = await fetch(`${API_URL}/auth/extension/token`, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: callbackUrl.searchParams.get('code'), codeVerifier: verifier }) }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.message || 'Could not connect'); return data; });
-  token = result.accessToken;
-  await chrome.storage.local.set({ latticeRefreshToken: result.refreshToken });
+function renderConnect(error = '') {
+  setView(`${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ''}<p>Connect this extension to your Wenmi account to save jobs.</p><button id="connect">Connect Wenmi</button><button id="retry" class="secondary">Check connection</button>`);
+  document.getElementById('retry').onclick = start;
+  document.getElementById('connect').onclick = async () => {
+    setView('<p>Complete sign-in in the Wenmi window, then reopen this extension.</p>');
+    try {
+      if (await sessionMessage('connect')) await beginCapture();
+      else renderConnect('Sign-in was not completed. Please try again.');
+    } catch (error) { renderConnect(error.message); }
+  };
 }
 
-async function loadToken() {
-  const stored = await chrome.storage.local.get('latticeRefreshToken');
-  if (!stored.latticeRefreshToken) return false;
-  try {
-    const result = await fetch(`${API_URL}/auth/extension/refresh`, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: stored.latticeRefreshToken }) }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.message || 'Session expired'); return data; });
-    token = result.accessToken;
-    await chrome.storage.local.set({ latticeRefreshToken: result.refreshToken });
-    return true;
-  } catch { await chrome.storage.local.remove('latticeRefreshToken'); return false; }
-}
 
 async function extractFromPage() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -455,16 +458,18 @@ async function save() {
 
 function renderSuccess(result) {
   const duplicate = result.status === 'existing';
-  setView(`<div class="success"><strong>${duplicate ? 'Already saved' : 'Job saved'}</strong><br>${duplicate ? 'This job was already in your Wenmi workspace.' : 'The job is in your Saved column.'}</div><button id="open">Open in Wenmi</button><button class="secondary" id="analyze">Analyze match</button>`);
+  setView(`<div class="success"><strong>${duplicate ? 'Already saved' : 'Job saved'}</strong><br>${duplicate ? 'This job was already in your Wenmi workspace.' : 'The job is in your Saved column.'}</div><p>Open the job in Wenmi to analyze your match.</p><button id="open">Open in Wenmi</button>`);
   document.getElementById('open').onclick = () => chrome.tabs.create({ url: `${APP_URL}/?jobId=${encodeURIComponent(result.jobId)}` });
-  document.getElementById('analyze').onclick = async () => { document.getElementById('analyze').disabled = true; try { await api(`/jobs/${result.jobId}/analyze`, { method: 'POST' }); document.getElementById('analyze').textContent = 'Analysis started'; } catch (error) { document.getElementById('analyze').textContent = error.message; } };
 }
 
 async function start() {
   setView('<p>Connecting to Wenmi…</p>');
-  if (!await loadToken()) { setView('<p>Connect this extension to your Wenmi account to save jobs.</p><button id="connect">Connect Wenmi</button>'); document.getElementById('connect').onclick = async () => { try { await connect(); await beginCapture(); } catch (error) { errorView(error.message); } }; return; }
-  await beginCapture();
+  try {
+    if (await sessionMessage('session')) await beginCapture();
+    else renderConnect();
+  } catch (error) { renderConnect(error.message); }
 }
+
 
 async function beginCapture() { try { await extractFromPage(); renderForm(draft.jobDescription.length < 100 ? 'This page could not be fully read. Complete the missing details manually.' : 'Review the extracted details before saving.'); watchSelectedJob(); } catch (error) { draft = { companyName: '', positionTitle: '', location: '', jobUrl: '', jobDescription: '' }; renderForm('Couldn’t read this page. Enter the job details manually.'); } }
 start();
